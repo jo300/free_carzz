@@ -1,0 +1,33 @@
+// Smoke test: node scripts/smoke.js (starts its own server on a temp DB)
+process.env.DB_PATH = require('os').tmpdir() + '/fc-test-' + Date.now() + '.db';
+process.env.UPLOAD_DIR = require('os').tmpdir() + '/fc-up-' + Date.now(); process.env.PORT = 3999;
+process.env.ADMIN_EMAIL = 'a@x.io'; process.env.ADMIN_PASSWORD = 'password123';
+require('../server/index.js');
+const sharp = require('sharp'); const B = 'http://localhost:3999/api';
+const j = async (m, p, body, t) => { const r = await fetch(B + p, { method: m, headers: { 'Content-Type': 'application/json', ...(t && { Authorization: 'Bearer ' + t }) }, body: body && JSON.stringify(body) }); return { s: r.status, d: await r.json() }; };
+let fail = 0; const ok = (n, c) => { console.log((c ? 'PASS ' : 'FAIL ') + n); if (!c) fail++; };
+setTimeout(async () => {
+  const adm = (await j('POST', '/auth/login', { email: 'a@x.io', password: 'password123' })).d.token;
+  const own = (await j('POST', '/auth/register', { name: 'Own', email: 'o@x.io', password: 'password123', role: 'owner' })).d.token;
+  const cus = (await j('POST', '/auth/register', { name: 'Cus', email: 'c@x.io', password: 'password123' })).d.token;
+  const hack = await j('POST', '/auth/register', { name: 'H', email: 'h@x.io', password: 'password123', role: 'admin' });
+  ok('public signup cannot become admin', hack.d.user.role === 'customer');
+  const img = await sharp({ create: { width: 800, height: 600, channels: 3, background: '#09c' } }).jpeg().toBuffer();
+  const fd = new FormData(); Object.entries({ title: 'Test Car', category: 'SUV', city: 'Pune', price_day: 1000, price_week: 6000, deposit: 4000 }).forEach(([k, v]) => fd.append(k, v));
+  fd.append('images', new Blob([img], { type: 'image/jpeg' }), 'a.jpg');
+  const c = await (await fetch(B + '/listings', { method: 'POST', headers: { Authorization: 'Bearer ' + own }, body: fd })).json();
+  ok('owner listing starts pending', c.status === 'pending');
+  ok('pending not public', (await j('GET', '/listings')).d.total === 0);
+  ok('customer cannot approve', (await j('POST', `/admin/listings/${c.id}/approve`, {}, cus)).s === 403);
+  await j('POST', `/admin/listings/${c.id}/approve`, {}, adm);
+  const list = (await j('GET', '/listings')).d; ok('approved listing visible with thumb', list.total === 1 && !!list.items[0].images[0].thumb);
+  const q = (await j('GET', `/listings/${c.id}/quote?from=2030-01-01&to=2030-01-09`)).d;
+  ok('quote 8 days = 1 week + 1 day = 7000, total 11000', q.rental === 7000 && q.total === 11000);
+  const b1 = await j('POST', '/bookings', { listingId: c.id, from: '2030-01-01', to: '2030-01-05' }, cus);
+  const b2 = await Promise.all([1, 2].map(() => j('POST', '/bookings', { listingId: c.id, from: '2030-01-03', to: '2030-01-06' }, cus)));
+  ok('first booking ok', b1.s === 200);
+  ok('overlapping bookings rejected (409)', b2.every(r => r.s === 409));
+  ok('adjacent dates allowed', (await j('POST', '/bookings', { listingId: c.id, from: '2030-01-05', to: '2030-01-07' }, cus)).s === 200);
+  ok('owner cannot book own car', (await j('POST', '/bookings', { listingId: c.id, from: '2031-01-01', to: '2031-01-02' }, own)).s === 400);
+  console.log(fail ? `${fail} FAILED` : 'ALL PASSED'); process.exit(fail ? 1 : 0);
+}, 800);
