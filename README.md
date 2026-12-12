@@ -8,7 +8,7 @@ Peer-to-peer car & bike rental with Kleinanzeigen-style listings and photo uploa
     npm run seed         # optional demo vehicles
     npm test             # API smoke test (double-booking, roles, pricing)
 
-Log in as admin with ADMIN_EMAIL / ADMIN_PASSWORD (defaults: admin@freecarzz.local / ChangeMe123!, created on first start – change them via env vars).
+
 
 ## Develop the front end
     npm run dev:api      # terminal 1
